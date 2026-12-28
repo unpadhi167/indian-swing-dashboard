@@ -1,12 +1,12 @@
-# Indian Swing Trading Dashboard — Stage 2
+# Indian Swing Trading Dashboard — Stage 2 + Stage 3
 
 ## What's new
-- Four independent long-only daily swing strategies.
-- Shared EMA 20/50/200, RSI(14), ADX(14), +DI/-DI, ATR(14), volume SMA20 and 20-day breakout indicators.
+- Five independent long-only daily swing strategies, including a 52-week closing-high breakout after a 220-day EMA pullback.
+- Shared EMA 20/50/200/220, SMA 50/150, rolling 52-week high/low, RSI(14), ADX(14), +DI/-DI, ATR(14), volume SMA20 and breakout indicators.
 - Per-symbol, per-strategy historical backtests.
 - Strategy-level scorecard and downloadable trade-level CSV.
 - NIFTY 500 constituent loader (official Nifty Indices CSV) plus CSV upload fallback.
-- NIFTY 500 scanner with selectable strategies.
+- NIFTY 500 scanner with selectable strategies; the 52-week strategy fetches up to two years of daily history.
 - Live manual trade journal with strategy attribution, stored in SQLite.
 
 ## Install and run
@@ -36,12 +36,29 @@ The scanner currently fetches NSE tickers. BSE trade journaling and individual b
 - This software is for research and recordkeeping, not financial advice or an automated trading system.
 
 
+## Strategy 5 — 52-Week High Breakout after EMA Pullback
+
+### Stock filters (all required)
+- 150-day SMA > 220-day EMA.
+- Close > 50-day SMA.
+- 50-day SMA > 150-day SMA.
+- Close > 1.25 × the rolling 252-session low.
+- At least one daily low below the 220-day EMA during the latest 90 trading sessions.
+
+### Entry and exit
+- A signal is generated only after a completed daily close above the highest closing price of the preceding 252 trading sessions (a fresh 52-week closing high).
+- Entry is at the following session's open.
+- Hard stop is 15% below the actual entry price. If the session opens below the stop, the backtest models an exit at that open; otherwise a stop touch fills at the stop price, before estimated slippage/costs.
+- A completed close below the 220-day EMA generates an exit for the next session's open. An intraday stop takes priority.
+- The scanner and Stage 3 planner request two years of daily history to calculate the 252-session references and 90-session pullback condition.
+- Stage 3 sizes this strategy using the 15% stop distance and the existing fixed 1% risk budget; other strategies retain ATR-based sizing. The displayed 1R/2R levels for this strategy are reference levels, not exit rules.
+
 ## Stage 3 — Risk planner and daily setups
 - Configurable total trading capital (default ₹5,00,000 in the app).
 - Fixed 1% risk budget per planned trade.
 - ATR-based stop-loss and quantity sizing, capped by both risk budget and capital.
 - Indicative Target 1 at 1R and Target 2 at 2R.
-- Ranked daily setups when one or more of the four Stage 2 strategies signal.
+- Ranked daily setups when one or more of the five strategies signal.
 - Closed-trade gross P&L, win rate and strategy attribution in the journal analytics tab.
 - CSV download of daily setups and a complete journal backup.
 
