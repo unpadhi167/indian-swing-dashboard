@@ -2,6 +2,9 @@ import pandas as pd
 from indicators import add_indicators
 from strategies import signals
 
+SPECIAL_STRATEGY = "52-Week High Breakout after EMA Pullback"
+
+
 def backtest_symbol(
     raw, symbol, strategy_name, initial_capital=100000.0, risk_pct=1.0,
     atr_multiple=2.0, target_r=3.0, cost_pct_per_side=0.05,
@@ -9,11 +12,15 @@ def backtest_symbol(
 ):
     """
     One-symbol, one-position-at-a-time long-only backtest.
-    Uses yesterday's completed signal and next day's open for entry/exit.
-    Daily-bar stop/target ambiguity resolves conservatively: stop first.
-    Costs/slippage are user estimates, not statutory charge calculations.
+    Signals use completed daily closes and execute at the following open.
+    Strategy 5 uses a fixed 15% entry-price stop; a gap through the stop fills
+    at the day's open. Its 220-EMA exit is signalled at close and filled next open.
     """
-    x = signals(add_indicators(raw), strategy_name).dropna(subset=["ema50", "atr14", "volume_sma20"]).copy()
+    x = signals(add_indicators(raw), strategy_name).copy()
+    if strategy_name == SPECIAL_STRATEGY:
+        x = x.dropna(subset=["sma50", "sma150", "ema220", "prior_252d_close_high", "low_252d"])
+    else:
+        x = x.dropna(subset=["ema50", "atr14", "volume_sma20"])
     cash, qty = float(initial_capital), 0
     entry = stop = target = 0.0
     entry_date = None
@@ -22,15 +29,26 @@ def backtest_symbol(
     for i in range(1, len(x)):
         prev, bar = x.iloc[i-1], x.iloc[i]
         dt = x.index[i]
+        exited_today = False
 
         if qty:
             px, reason = None, None
-            if float(bar.low) <= stop:
-                px, reason = stop, "Stop loss"
-            elif float(bar.high) >= target:
-                px, reason = target, "Target"
-            elif bool(prev.exit_signal):
-                px, reason = float(bar.open), "Strategy exit"
+            if strategy_name == SPECIAL_STRATEGY:
+                # Intraday 15% hard stop; if the session opens below it, use open.
+                if float(bar.open) <= stop:
+                    px, reason = float(bar.open), "15% stop (gap through)"
+                elif float(bar.low) <= stop:
+                    px, reason = stop, "15% intraday stop"
+                elif bool(prev.exit_signal):
+                    px, reason = float(bar.open), "Close below EMA220; next-open exit"
+            else:
+                if float(bar.low) <= stop:
+                    px, reason = stop, "Stop loss"
+                elif float(bar.high) >= target:
+                    px, reason = target, "Target"
+                elif bool(prev.exit_signal):
+                    px, reason = float(bar.open), "Strategy exit"
+
             if px is not None:
                 px *= (1 - slippage_pct_per_side / 100)
                 gross = (px-entry) * qty
@@ -45,18 +63,20 @@ def backtest_symbol(
                     "return_pct": net/(entry*qty)*100, "exit_reason": reason
                 })
                 qty, entry, stop, target, entry_date = 0, 0.0, 0.0, 0.0, None
+                exited_today = True
 
-        if qty == 0 and bool(prev.entry_signal):
+        if qty == 0 and not exited_today and bool(prev.entry_signal):
             fill = float(bar.open) * (1 + slippage_pct_per_side/100)
-            risk_per_share = atr_multiple * float(prev.atr14)
+            risk_per_share = fill * 0.15 if strategy_name == SPECIAL_STRATEGY else atr_multiple * float(prev.atr14)
             if risk_per_share > 0:
                 budget = cash * risk_pct/100
                 by_risk = int(budget/risk_per_share)
                 by_cash = int(cash/(fill*(1+cost_pct_per_side/100)))
                 new_qty = max(0, min(by_risk, by_cash))
                 if new_qty:
-                    entry, stop = fill, fill-risk_per_share
-                    target = fill + target_r*risk_per_share
+                    entry = fill
+                    stop = fill * 0.85 if strategy_name == SPECIAL_STRATEGY else fill-risk_per_share
+                    target = float("inf") if strategy_name == SPECIAL_STRATEGY else fill + target_r*risk_per_share
                     qty, entry_date = new_qty, dt
                     cash -= entry*qty + entry*qty*cost_pct_per_side/100
 
@@ -66,6 +86,7 @@ def backtest_symbol(
     curve_df = pd.DataFrame(curve).set_index("date") if curve else pd.DataFrame(columns=["equity"])
     trades_df = pd.DataFrame(trades)
     return trades_df, curve_df
+
 
 def summarize(trades, curve, initial_capital):
     if trades.empty:
