@@ -21,7 +21,13 @@ STRATEGIES = {
         "entry": "Close above prior 20-day high, volume >= 1.5x average, RSI 55–75, ADX > 18.",
         "exit": "Close below EMA20 or ATR stop, or target."
     },
+    "52-Week High Breakout after EMA Pullback": {
+        "description": "Long-only trend continuation: a stock in a defined long-term uptrend, with a recent pullback below its 220-day EMA, enters on a fresh 52-week closing high.",
+        "entry": "150-day SMA > 220-day EMA; close > 50-day SMA; 50-day SMA > 150-day SMA; close > 1.25 × rolling 52-week low; at least one daily low below its 220-day EMA in the latest 90 sessions; and close above the highest close of the preceding 252 sessions. Signal after close; enter next session open.",
+        "exit": "Intraday stop at 15% below actual entry price (gap-through fills at the opening price); or, if a completed daily close is below the 220-day EMA, exit at the next session open. Intraday stop takes priority."
+    },
 }
+
 
 def signals(df, strategy_name):
     x = df.copy()
@@ -38,6 +44,17 @@ def signals(df, strategy_name):
     elif strategy_name == "Volume Breakout":
         entry = (x.close > x.prior_20d_high) & (x.volume >= 1.5 * x.volume_sma20) & x.rsi14.between(55, 75) & (x.adx14 > 18)
         exit_ = x.close < x.ema20
+    elif strategy_name == "52-Week High Breakout after EMA Pullback":
+        trend_filter = (
+            (x.sma150 > x.ema220)
+            & (x.close > x.sma50)
+            & (x.sma50 > x.sma150)
+            & (x.close > 1.25 * x.low_252d)
+            & x.dipped_below_ema220_90d
+        )
+        # Compare today's close with the highest close in the PREVIOUS 252 sessions.
+        entry = trend_filter & (x.close > x.prior_252d_close_high)
+        exit_ = x.close < x.ema220
     else:
         raise ValueError(f"Unknown strategy: {strategy_name}")
     x["entry_signal"] = entry.fillna(False)
