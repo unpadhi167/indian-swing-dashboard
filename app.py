@@ -13,7 +13,7 @@ import storage
 st.set_page_config(page_title="NIFTY 500 Multi-Strategy Lab", page_icon="📊", layout="wide")
 storage.init()
 st.title("📊 NIFTY 500 Multi-Strategy Swing Trading Lab")
-st.caption("Stage 2 · Independent strategy tracking · Historical research · Manual live journal")
+st.caption("Stage 2 + Stage 3 · Five independent strategies · Historical research · Manual live journal · Risk planning")
 
 if "universe" not in st.session_state:
     st.session_state.universe = []
@@ -88,8 +88,8 @@ with tabs[1]:
                 status.write(f"Fetching {ticker} ({idx+1}/{total})")
                 try:
                     hist = history(ticker, period)
-                    if hist.empty or len(hist) < 220:
-                        st.warning(f"{sym}: insufficient or unavailable history.")
+                    if hist.empty or len(hist) < (300 if "52-Week High Breakout after EMA Pullback" in selected_strategies else 220):
+                        st.warning(f"{sym}: insufficient or unavailable history for the selected strategy (the 52-week strategy needs at least 300 daily bars).")
                         progress.progress((idx+1)/total)
                         continue
                     for strat in selected_strategies:
@@ -134,8 +134,9 @@ with tabs[2]:
             progress = st.progress(0)
             for i,sym in enumerate(st.session_state.universe[:scan_limit]):
                 try:
-                    df = history(ticker_for(sym, "NSE"), "1y")
-                    if not df.empty and len(df) >= 60:
+                    df = history(ticker_for(sym, "NSE"), "2y")
+                    min_bars = 300 if "52-Week High Breakout after EMA Pullback" in scan_strategies else 60
+                    if not df.empty and len(df) >= min_bars:
                         ind = add_indicators(df)
                         for strat in scan_strategies:
                             sig = signals(ind, strat).iloc[-1]
@@ -143,6 +144,12 @@ with tabs[2]:
                                 "EMA20":round(float(sig.ema20),2),"EMA50":round(float(sig.ema50),2),
                                 "RSI14":round(float(sig.rsi14),1),"ADX14":round(float(sig.adx14),1),
                                 "Volume ratio":round(float(sig.volume_ratio),2) if pd.notna(sig.volume_ratio) else None,
+                                "SMA50":round(float(sig.sma50),2) if pd.notna(sig.sma50) else None,
+                                "SMA150":round(float(sig.sma150),2) if pd.notna(sig.sma150) else None,
+                                "EMA220":round(float(sig.ema220),2) if pd.notna(sig.ema220) else None,
+                                "52W low":round(float(sig.low_252d),2) if pd.notna(sig.low_252d) else None,
+                                "Prior 52W closing high":round(float(sig.prior_252d_close_high),2) if pd.notna(sig.prior_252d_close_high) else None,
+                                "EMA220 dip in 90d":bool(sig.dipped_below_ema220_90d),
                                 "Entry setup":bool(sig.entry_signal)})
                 except Exception:
                     pass
@@ -213,7 +220,7 @@ with tabs[5]:
     risk_pct_s3 = 1.0
     st.metric("Risk budget per trade (1%)", f"₹{capital_s3*risk_pct_s3/100:,.0f}")
     atr_mult_s3 = st.number_input("ATR stop multiple", min_value=0.5, max_value=5.0, value=2.0, step=0.25, key="s3_atr")
-    st.caption("Target 1 = 1R; Target 2 = 2R. Quantity is capped by the risk budget and capital.")
+    st.caption("Quantity is capped by the 1% risk budget and capital. Strategy 5 uses its 15% stop for sizing; its 1R/2R levels are references, not exit signals.")
     st.warning("Reference price is the latest available daily close, not a guaranteed next-session fill. Recalculate risk and quantity using your actual execution price.")
     if not st.session_state.universe:
         st.info("Load the NIFTY 500 universe from the sidebar to generate ranked setups.")
@@ -225,27 +232,33 @@ with tabs[5]:
             syms=st.session_state.universe[:lim_s3]
             for i,sym in enumerate(syms):
                 try:
-                    raw=history(ticker_for(sym,"NSE"),"1y")
-                    if not raw.empty and len(raw)>=220:
+                    raw=history(ticker_for(sym,"NSE"),"2y")
+                    if not raw.empty and len(raw)>=300:
                         ind=add_indicators(raw)
                         last=ind.iloc[-1]
                         matched=[name for name in STRATEGIES if bool(signals(ind,name).iloc[-1].entry_signal)]
                         if matched and pd.notna(last.atr14):
-                            plan=trade_plan(last.close,last.atr14,capital_s3,risk_pct_s3,atr_mult_s3)
-                            if plan:
-                                rows_s3.append({"Symbol":sym,"Setup count":len(matched),"Matching strategies":", ".join(matched),
-                                "Reference close ₹":round(plan["reference_price"],2),"Stop ₹":round(plan["stop_loss"],2),
-                                "Target 1 ₹":round(plan["target_1"],2),"Target 2 ₹":round(plan["target_2"],2),
-                                "Quantity (indicative)":plan["quantity"],"Position value ₹":round(plan["position_value"],2),
-                                "Planned risk ₹":round(plan["planned_risk"],2),"ADX14":round(float(last.adx14),1),
-                                "Volume ratio":round(float(last.volume_ratio),2) if pd.notna(last.volume_ratio) else None})
+                            for matched_strategy in matched:
+                                # Strategy 5 sizes against its actual 15% stop distance;
+                                # the other strategies retain the configurable ATR stop.
+                                plan_atr = (float(last.close) * 0.15 / atr_mult_s3
+                                            if matched_strategy == "52-Week High Breakout after EMA Pullback"
+                                            else float(last.atr14))
+                                plan=trade_plan(last.close,plan_atr,capital_s3,risk_pct_s3,atr_mult_s3)
+                                if plan:
+                                    rows_s3.append({"Symbol":sym,"Strategy":matched_strategy,
+                                    "Reference close ₹":round(plan["reference_price"],2),"Stop ₹":round(plan["stop_loss"],2),
+                                    "Target 1 ₹ (R reference)":round(plan["target_1"],2),"Target 2 ₹ (R reference)":round(plan["target_2"],2),
+                                    "Quantity (indicative)":plan["quantity"],"Position value ₹":round(plan["position_value"],2),
+                                    "Planned risk ₹":round(plan["planned_risk"],2),"ADX14":round(float(last.adx14),1),
+                                    "Volume ratio":round(float(last.volume_ratio),2) if pd.notna(last.volume_ratio) else None})
                 except Exception:
                     pass
                 prog.progress((i+1)/len(syms))
             st.session_state.s3_setups=pd.DataFrame(rows_s3)
         setups=st.session_state.get("s3_setups",pd.DataFrame())
         if not setups.empty:
-            ranked=setups.sort_values(["Setup count","ADX14","Volume ratio"],ascending=[False,False,False])
+            ranked=setups.sort_values(["ADX14","Volume ratio"],ascending=[False,False])
             st.dataframe(ranked,use_container_width=True,hide_index=True)
             st.download_button("Download Stage 3 setups CSV",ranked.to_csv(index=False),"stage3_daily_setups.csv","text/csv")
         elif "s3_setups" in st.session_state:
