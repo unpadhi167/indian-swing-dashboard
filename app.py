@@ -7,6 +7,7 @@ from strategies import STRATEGIES, signals
 from backtest import backtest_symbol, summarize
 from market_data import history, ticker_for
 from universe import fetch_nifty500, parse_uploaded_universe
+from stage3 import trade_plan, journal_analytics
 import storage
 
 st.set_page_config(page_title="NIFTY 500 Multi-Strategy Lab", page_icon="📊", layout="wide")
@@ -36,7 +37,7 @@ with st.sidebar:
     st.caption("Expected CSV column: Symbol")
     st.metric("Symbols loaded", len(st.session_state.universe))
 
-tabs = st.tabs(["Strategy overview", "Multi-strategy backtest", "Universe scanner", "Live trade journal", "Strategy definitions"])
+tabs = st.tabs(["Strategy overview", "Multi-strategy backtest", "Universe scanner", "Live trade journal", "Strategy definitions", "Stage 3: Risk & setups"])
 
 with tabs[0]:
     st.subheader("Independent strategy scorecard")
@@ -203,3 +204,67 @@ with tabs[4]:
     Daily-bar stop/target collisions assume stop-first execution. No look-ahead: prior completed day's signal enters at the next open.
     Yahoo Finance data is not an exchange-certified live feed. NIFTY 500 constituents must be refreshed and may be subject to provider restrictions.
     """)
+
+
+with tabs[5]:
+    st.subheader("Stage 3 · Daily setups and position-risk planner")
+    st.caption("Planning aid only; it does not place orders or guarantee an execution price.")
+    capital_s3 = st.number_input("Total trading capital (₹)", min_value=10000.0, value=500000.0, step=10000.0, key="s3_capital")
+    risk_pct_s3 = 1.0
+    st.metric("Risk budget per trade (1%)", f"₹{capital_s3*risk_pct_s3/100:,.0f}")
+    atr_mult_s3 = st.number_input("ATR stop multiple", min_value=0.5, max_value=5.0, value=2.0, step=0.25, key="s3_atr")
+    st.caption("Target 1 = 1R; Target 2 = 2R. Quantity is capped by the risk budget and capital.")
+    st.warning("Reference price is the latest available daily close, not a guaranteed next-session fill. Recalculate risk and quantity using your actual execution price.")
+    if not st.session_state.universe:
+        st.info("Load the NIFTY 500 universe from the sidebar to generate ranked setups.")
+    else:
+        lim_s3=st.slider("Maximum symbols to analyse",1,min(500,len(st.session_state.universe)),min(50,len(st.session_state.universe)),key="s3_limit")
+        if st.button("Generate ranked daily setups",type="primary",key="s3_scan"):
+            rows_s3=[]
+            prog=st.progress(0)
+            syms=st.session_state.universe[:lim_s3]
+            for i,sym in enumerate(syms):
+                try:
+                    raw=history(ticker_for(sym,"NSE"),"1y")
+                    if not raw.empty and len(raw)>=220:
+                        ind=add_indicators(raw)
+                        last=ind.iloc[-1]
+                        matched=[name for name in STRATEGIES if bool(signals(ind,name).iloc[-1].entry_signal)]
+                        if matched and pd.notna(last.atr14):
+                            plan=trade_plan(last.close,last.atr14,capital_s3,risk_pct_s3,atr_mult_s3)
+                            if plan:
+                                rows_s3.append({"Symbol":sym,"Setup count":len(matched),"Matching strategies":", ".join(matched),
+                                "Reference close ₹":round(plan["reference_price"],2),"Stop ₹":round(plan["stop_loss"],2),
+                                "Target 1 ₹":round(plan["target_1"],2),"Target 2 ₹":round(plan["target_2"],2),
+                                "Quantity (indicative)":plan["quantity"],"Position value ₹":round(plan["position_value"],2),
+                                "Planned risk ₹":round(plan["planned_risk"],2),"ADX14":round(float(last.adx14),1),
+                                "Volume ratio":round(float(last.volume_ratio),2) if pd.notna(last.volume_ratio) else None})
+                except Exception:
+                    pass
+                prog.progress((i+1)/len(syms))
+            st.session_state.s3_setups=pd.DataFrame(rows_s3)
+        setups=st.session_state.get("s3_setups",pd.DataFrame())
+        if not setups.empty:
+            ranked=setups.sort_values(["Setup count","ADX14","Volume ratio"],ascending=[False,False,False])
+            st.dataframe(ranked,use_container_width=True,hide_index=True)
+            st.download_button("Download Stage 3 setups CSV",ranked.to_csv(index=False),"stage3_daily_setups.csv","text/csv")
+        elif "s3_setups" in st.session_state:
+            st.info("No qualifying setups found in this scan.")
+    st.divider()
+    st.subheader("Trade journal analytics and backup")
+    journal=storage.all_trades()
+    closed,summary=journal_analytics(journal)
+    a,b,c,d=st.columns(4)
+    a.metric("Closed trades",summary["closed_trades"])
+    b.metric("Open trades",summary["open_trades"])
+    c.metric("Realized gross P&L",f"₹{summary['realized_pnl']:,.2f}")
+    d.metric("Win rate",f"{summary['win_rate_pct']:.1f}%")
+    if not closed.empty:
+        st.dataframe(closed[["id","strategy","symbol","side","entry_date","exit_date","entry_price","exit_price","quantity","gross_pnl","return_pct"]],use_container_width=True,hide_index=True)
+        st.markdown("**Realized gross P&L by strategy**")
+        st.dataframe(closed.groupby("strategy",as_index=False).gross_pnl.sum().sort_values("gross_pnl",ascending=False),use_container_width=True,hide_index=True)
+    else:
+        st.info("Close trades in the Stage 2 journal to populate P&L analytics.")
+    if not journal.empty:
+        st.download_button("Download complete journal backup CSV",journal.to_csv(index=False),"stage3_journal_backup.csv","text/csv")
+    st.caption("P&L is gross of brokerage, taxes and slippage. SQLite files on Streamlit Community Cloud may not persist across restarts or redeployments; download the CSV backup regularly.")
