@@ -3,12 +3,13 @@ from indicators import add_indicators
 from strategies import signals
 
 SPECIAL_STRATEGY = "52-Week High Breakout after EMA Pullback"
+MOMENTUM_STRATEGY = "Momentum Trading"
 
 
 def backtest_symbol(
     raw, symbol, strategy_name, initial_capital=100000.0, risk_pct=1.0,
     atr_multiple=2.0, target_r=3.0, cost_pct_per_side=0.05,
-    slippage_pct_per_side=0.05
+    slippage_pct_per_side=0.05, benchmark_raw=None
 ):
     """
     One-symbol, one-position-at-a-time long-only backtest.
@@ -16,9 +17,21 @@ def backtest_symbol(
     Strategy 5 uses a fixed 15% entry-price stop; a gap through the stop fills
     at the day's open. Its 220-EMA exit is signalled at close and filled next open.
     """
-    x = signals(add_indicators(raw), strategy_name).copy()
+    x = add_indicators(raw)
+    if strategy_name == MOMENTUM_STRATEGY:
+        if benchmark_raw is None or benchmark_raw.empty:
+            raise ValueError("Momentum Trading backtest requires NIFTY 500 benchmark history.")
+        benchmark = add_indicators(benchmark_raw)
+        benchmark_close = benchmark["close"].reindex(x.index).ffill()
+        x["benchmark_roc63"] = benchmark_close.pct_change(63) * 100
+        x["benchmark_sma50"] = benchmark_close.rolling(50).mean()
+        x["benchmark_sma200"] = benchmark_close.rolling(200).mean()
+        x["benchmark_uptrend"] = (benchmark_close > x["benchmark_sma50"]) & (x["benchmark_sma50"] > x["benchmark_sma200"])
+    x = signals(x, strategy_name).copy()
     if strategy_name == SPECIAL_STRATEGY:
         x = x.dropna(subset=["sma50", "sma150", "ema220", "prior_252d_close_high", "low_252d"])
+    elif strategy_name == MOMENTUM_STRATEGY:
+        x = x.dropna(subset=["sma20", "ema200", "roc63", "benchmark_roc63", "atr14", "volume_sma20", "high_252d"])
     else:
         x = x.dropna(subset=["ema50", "atr14", "volume_sma20"])
     cash, qty = float(initial_capital), 0
@@ -33,7 +46,18 @@ def backtest_symbol(
 
         if qty:
             px, reason = None, None
-            if strategy_name == SPECIAL_STRATEGY:
+            if strategy_name == MOMENTUM_STRATEGY:
+                if float(bar.open) <= stop:
+                    px, reason = float(bar.open), "2x ATR trailing stop (gap through)"
+                elif float(bar.low) <= stop:
+                    px, reason = stop, "2x ATR trailing stop"
+                elif bool(prev.exit_signal):
+                    px, reason = float(bar.open), "Close below SMA20; next-open exit"
+                else:
+                    # Ratchet the stop upward only; never loosen it.
+                    if pd.notna(bar.atr14):
+                        stop = max(stop, float(bar.close) - 2.0 * float(bar.atr14))
+            elif strategy_name == SPECIAL_STRATEGY:
                 # Intraday 15% hard stop; if the session opens below it, use open.
                 if float(bar.open) <= stop:
                     px, reason = float(bar.open), "15% stop (gap through)"
@@ -67,7 +91,7 @@ def backtest_symbol(
 
         if qty == 0 and not exited_today and bool(prev.entry_signal):
             fill = float(bar.open) * (1 + slippage_pct_per_side/100)
-            risk_per_share = fill * 0.15 if strategy_name == SPECIAL_STRATEGY else atr_multiple * float(prev.atr14)
+            risk_per_share = (fill * 0.15 if strategy_name == SPECIAL_STRATEGY else 2.0 * float(prev.atr14) if strategy_name == MOMENTUM_STRATEGY else atr_multiple * float(prev.atr14))
             if risk_per_share > 0:
                 budget = cash * risk_pct/100
                 by_risk = int(budget/risk_per_share)
@@ -76,7 +100,7 @@ def backtest_symbol(
                 if new_qty:
                     entry = fill
                     stop = fill * 0.85 if strategy_name == SPECIAL_STRATEGY else fill-risk_per_share
-                    target = float("inf") if strategy_name == SPECIAL_STRATEGY else fill + target_r*risk_per_share
+                    target = float("inf") if strategy_name in (SPECIAL_STRATEGY, MOMENTUM_STRATEGY) else fill + target_r*risk_per_share
                     qty, entry_date = new_qty, dt
                     cash -= entry*qty + entry*qty*cost_pct_per_side/100
 
