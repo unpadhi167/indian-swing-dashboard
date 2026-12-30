@@ -1,4 +1,5 @@
 """Independent strategy definitions. All rules are long-only daily swing setups."""
+import pandas as pd
 
 STRATEGIES = {
     "EMA Trend Following": {
@@ -20,6 +21,11 @@ STRATEGIES = {
         "description": "Breakout above the prior 20-session high with volume expansion.",
         "entry": "Close above prior 20-day high, volume >= 1.5x average, RSI 55–75, ADX > 18.",
         "exit": "Close below EMA20 or ATR stop, or target."
+    },
+    "Momentum Trading": {
+        "description": "Long-only relative-strength momentum in a strong trend, near a 52-week high, with volume and directional-strength confirmation.",
+        "entry": "SMA20 > SMA50 > SMA200; RSI(14) > 65 and <= 80; 63-session ROC exceeds NIFTY 500 63-session ROC; ADX(14) > 25 and +DI > -DI; volume >= 1.5x its 20-day average; close within 10% of the 252-session high; and NIFTY 500 is above its 50-day SMA with its 50-day SMA above its 200-day SMA. The NIFTY 500 trend is a broad-market regime proxy, not a sector-index test.",
+        "exit": "Initial stop 2 x ATR(14) below entry, trailed upward using the highest close since entry minus 2 x current ATR; or completed close below SMA20, filled next session open."
     },
     "52-Week High Breakout after EMA Pullback": {
         "description": "Long-only trend continuation: a stock in a defined long-term uptrend, with a recent pullback below its 220-day EMA, enters on a fresh 52-week closing high.",
@@ -44,6 +50,19 @@ def signals(df, strategy_name):
     elif strategy_name == "Volume Breakout":
         entry = (x.close > x.prior_20d_high) & (x.volume >= 1.5 * x.volume_sma20) & x.rsi14.between(55, 75) & (x.adx14 > 18)
         exit_ = x.close < x.ema20
+    elif strategy_name == "Momentum Trading":
+        benchmark_ok = x["benchmark_roc63"] if "benchmark_roc63" in x.columns else pd.Series(float("nan"), index=x.index)
+        market_ok = x["benchmark_uptrend"] if "benchmark_uptrend" in x.columns else pd.Series(False, index=x.index)
+        entry = (
+            (x.sma20 > x.sma50) & (x.sma50 > x.ema200)
+            & (x.rsi14 > 65) & (x.rsi14 <= 80)
+            & (x.roc63 > benchmark_ok)
+            & (x.adx14 > 25) & (x.plus_di > x.minus_di)
+            & (x.volume_ratio >= 1.5)
+            & (x.distance_from_52w_high_pct >= -10)
+            & market_ok
+        )
+        exit_ = x.close < x.sma20
     elif strategy_name == "52-Week High Breakout after EMA Pullback":
         trend_filter = (
             (x.sma150 > x.ema220)
