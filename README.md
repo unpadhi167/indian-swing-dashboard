@@ -1,8 +1,8 @@
 # Indian Swing Trading Dashboard — Stage 2 + Stage 3
 
 ## What's new
-- Five independent long-only daily swing strategies, including a 52-week closing-high breakout after a 220-day EMA pullback.
-- Shared EMA 20/50/200/220, SMA 50/150, rolling 52-week high/low, RSI(14), ADX(14), +DI/-DI, ATR(14), volume SMA20 and breakout indicators.
+- Six independent long-only daily swing strategies, including a 52-week closing-high breakout after a 220-day EMA pullback.
+- Shared EMA 20/50/200/220, SMA 20/50/150, rolling 52-week high/low, RSI(14), ADX(14), +DI/-DI, ATR(14), volume SMA20 and breakout indicators.
 - Per-symbol, per-strategy historical backtests.
 - Strategy-level scorecard and downloadable trade-level CSV.
 - NIFTY 500 constituent loader (official Nifty Indices CSV) plus CSV upload fallback.
@@ -72,3 +72,25 @@ Implement a portfolio simulator with shared capital, max concurrent positions, s
 - Calculates risk budget, risk per share, whole-share quantity, position value, actual planned risk and unused capital.
 - Quantity is capped by both the risk budget and available capital. For long positions, the stop-loss must be below entry.
 - Estimates exclude brokerage, taxes, slippage and overnight/intraday price gaps; actual execution risk may differ.
+
+
+## Strategy 6 — Momentum Trading
+
+### Entry filters (all required)
+- SMA20 > SMA50 > EMA200 (the app's 200-day moving-average field is EMA200).
+- RSI(14) > 65 and <= 80; readings above 80 are excluded to reduce chasing extended moves.
+- 63-session ROC exceeds the NIFTY 500 63-session ROC (benchmark-relative strength).
+- ADX(14) > 25 and +DI > -DI.
+- Daily volume is at least 1.5 times its 20-session average.
+- Close is within 10% of the rolling 252-session high.
+- NIFTY 500 is above its 50-day SMA and its 50-day SMA is above its 200-day SMA.
+
+### Entry and exit
+- Conditions are evaluated after a completed daily close; entry is at the next session open.
+- Initial stop is 2 x ATR(14) below entry.
+- The stop trails upward using the highest completed close since entry minus 2 x current ATR; it never moves down.
+- A completed close below SMA20 triggers an exit at the next session open. Stop-loss takes priority.
+- Backtests use the NIFTY 500 index Yahoo Finance symbol `^CRSLDX` for benchmark-relative ROC and broad-market trend confirmation.
+
+### Important sector-data limitation
+The current NIFTY 500 universe loader does not maintain a reliable stock-to-sector-index mapping. Therefore this first implementation uses NIFTY 500 trend as a broad-market regime filter; it does **not** claim that each stock's own sector index is in an uptrend, nor does it calculate sector-peer ROC ranks. A maintained Symbol/Sector/Sector-index mapping is required to implement those two checks accurately. The scanner and backtest should be treated as provisional until that mapping is added and validated.
