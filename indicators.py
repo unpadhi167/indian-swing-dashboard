@@ -15,11 +15,15 @@ def add_indicators(data: pd.DataFrame) -> pd.DataFrame:
     x["ema50"] = close.ewm(span=50, adjust=False).mean()
     x["ema200"] = close.ewm(span=200, adjust=False).mean()
     # Long-term filters and 52-week breakout references for Strategy 5.
+    x["sma20"] = close.rolling(20).mean()
     x["sma50"] = close.rolling(50).mean()
     x["sma150"] = close.rolling(150).mean()
     x["ema220"] = close.ewm(span=220, adjust=False).mean()
     x["prior_252d_close_high"] = close.shift(1).rolling(252, min_periods=252).max()
     x["low_252d"] = low.rolling(252, min_periods=252).min()
+    x["high_252d"] = high.rolling(252, min_periods=252).max()
+    x["distance_from_52w_high_pct"] = (close / x["high_252d"] - 1) * 100
+    x["roc63"] = close.pct_change(63) * 100
     x["dipped_below_ema220_90d"] = (low < x["ema220"]).rolling(90, min_periods=1).max().fillna(0).astype(bool)
 
     change = close.diff()
