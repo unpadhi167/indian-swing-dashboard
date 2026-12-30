@@ -13,7 +13,7 @@ import storage
 st.set_page_config(page_title="NIFTY 500 Multi-Strategy Lab", page_icon="📊", layout="wide")
 storage.init()
 st.title("📊 NIFTY 500 Multi-Strategy Swing Trading Lab")
-st.caption("Stage 2 + Stage 3 · Five independent strategies · Historical research · Manual live journal · Risk planning")
+st.caption("Stage 2 + Stage 3 · Six independent strategies · Historical research · Manual live journal · Risk planning")
 
 if "universe" not in st.session_state:
     st.session_state.universe = []
@@ -78,6 +78,10 @@ with tabs[1]:
         if not symbols or not selected_strategies:
             st.warning("Choose at least one symbol and one strategy.")
         else:
+            benchmark_raw = history("^CRSLDX", period) if "Momentum Trading" in selected_strategies else None
+            if "Momentum Trading" in selected_strategies and (benchmark_raw is None or benchmark_raw.empty or len(benchmark_raw) < 220):
+                st.error("Could not load sufficient NIFTY 500 benchmark history for Momentum Trading. Other strategies can still be tested after removing it from the selection.")
+                st.stop()
             aggregate = {name: [] for name in selected_strategies}
             all_trade_rows = []
             progress = st.progress(0)
@@ -88,12 +92,12 @@ with tabs[1]:
                 status.write(f"Fetching {ticker} ({idx+1}/{total})")
                 try:
                     hist = history(ticker, period)
-                    if hist.empty or len(hist) < (300 if "52-Week High Breakout after EMA Pullback" in selected_strategies else 220):
+                    if hist.empty or len(hist) < (300 if any(s in selected_strategies for s in ["52-Week High Breakout after EMA Pullback","Momentum Trading"]) else 220):
                         st.warning(f"{sym}: insufficient or unavailable history for the selected strategy (the 52-week strategy needs at least 300 daily bars).")
                         progress.progress((idx+1)/total)
                         continue
                     for strat in selected_strategies:
-                        trades, curve = backtest_symbol(hist, sym, strat, capital, risk, atr_mult, target_r, costs, slip)
+                        trades, curve = backtest_symbol(hist, sym, strat, capital, risk, atr_mult, target_r, costs, slip, benchmark_raw=benchmark_raw)
                         metrics = summarize(trades, curve, capital)
                         aggregate[strat].append(metrics)
                         if not trades.empty:
@@ -131,13 +135,24 @@ with tabs[2]:
         scan_limit = st.slider("Scan first N symbols (provider limits apply)", 1, min(500,len(st.session_state.universe)), min(25,len(st.session_state.universe)))
         if st.button("Scan universe"):
             rows = []
+            benchmark_raw = history("^CRSLDX", "2y") if "Momentum Trading" in scan_strategies else None
+            if "Momentum Trading" in scan_strategies and (benchmark_raw is None or benchmark_raw.empty or len(benchmark_raw) < 220):
+                st.error("NIFTY 500 benchmark data is unavailable; remove Momentum Trading or retry later.")
+                st.stop()
+            benchmark_ind = add_indicators(benchmark_raw) if benchmark_raw is not None and not benchmark_raw.empty else None
             progress = st.progress(0)
             for i,sym in enumerate(st.session_state.universe[:scan_limit]):
                 try:
                     df = history(ticker_for(sym, "NSE"), "2y")
-                    min_bars = 300 if "52-Week High Breakout after EMA Pullback" in scan_strategies else 60
+                    min_bars = 300 if any(s in scan_strategies for s in ["52-Week High Breakout after EMA Pullback","Momentum Trading"]) else 60
                     if not df.empty and len(df) >= min_bars:
                         ind = add_indicators(df)
+                        if benchmark_ind is not None:
+                            bench_close = benchmark_ind["close"].reindex(ind.index).ffill()
+                            ind["benchmark_roc63"] = bench_close.pct_change(63) * 100
+                            bench_sma50 = bench_close.rolling(50).mean()
+                            bench_sma200 = bench_close.rolling(200).mean()
+                            ind["benchmark_uptrend"] = (bench_close > bench_sma50) & (bench_sma50 > bench_sma200)
                         for strat in scan_strategies:
                             sig = signals(ind, strat).iloc[-1]
                             rows.append({"Symbol":sym,"Strategy":strat,"Close":round(float(sig.close),2),
@@ -147,6 +162,9 @@ with tabs[2]:
                                 "SMA50":round(float(sig.sma50),2) if pd.notna(sig.sma50) else None,
                                 "SMA150":round(float(sig.sma150),2) if pd.notna(sig.sma150) else None,
                                 "EMA220":round(float(sig.ema220),2) if pd.notna(sig.ema220) else None,
+                                "SMA20":round(float(sig.sma20),2) if pd.notna(sig.sma20) else None,
+                                "ROC63 %":round(float(sig.roc63),2) if pd.notna(sig.roc63) else None,
+                                "Distance from 52W high %":round(float(sig.distance_from_52w_high_pct),2) if pd.notna(sig.distance_from_52w_high_pct) else None,
                                 "52W low":round(float(sig.low_252d),2) if pd.notna(sig.low_252d) else None,
                                 "Prior 52W closing high":round(float(sig.prior_252d_close_high),2) if pd.notna(sig.prior_252d_close_high) else None,
                                 "EMA220 dip in 90d":bool(sig.dipped_below_ema220_90d),
@@ -273,6 +291,15 @@ with tabs[5]:
                     raw=history(ticker_for(sym,"NSE"),"2y")
                     if not raw.empty and len(raw)>=300:
                         ind=add_indicators(raw)
+                        if "Momentum Trading" in STRATEGIES:
+                            bench=history("^CRSLDX","2y")
+                            if not bench.empty and len(bench)>=220:
+                                bench_ind=add_indicators(bench)
+                                bc=bench_ind["close"].reindex(ind.index).ffill()
+                                ind["benchmark_roc63"]=bc.pct_change(63)*100
+                                bs50=bc.rolling(50).mean()
+                                bs200=bc.rolling(200).mean()
+                                ind["benchmark_uptrend"]=(bc>bs50)&(bs50>bs200)
                         last=ind.iloc[-1]
                         matched=[name for name in STRATEGIES if bool(signals(ind,name).iloc[-1].entry_signal)]
                         if matched and pd.notna(last.atr14):
@@ -282,14 +309,17 @@ with tabs[5]:
                                 plan_atr = (float(last.close) * 0.15 / atr_mult_s3
                                             if matched_strategy == "52-Week High Breakout after EMA Pullback"
                                             else float(last.atr14))
-                                plan=trade_plan(last.close,plan_atr,capital_s3,risk_pct_s3,atr_mult_s3)
+                                plan_multiple = 2.0 if matched_strategy == "Momentum Trading" else atr_mult_s3
+                                plan=trade_plan(last.close,plan_atr,capital_s3,risk_pct_s3,plan_multiple)
                                 if plan:
                                     rows_s3.append({"Symbol":sym,"Strategy":matched_strategy,
                                     "Reference close ₹":round(plan["reference_price"],2),"Stop ₹":round(plan["stop_loss"],2),
                                     "Target 1 ₹ (R reference)":round(plan["target_1"],2),"Target 2 ₹ (R reference)":round(plan["target_2"],2),
                                     "Quantity (indicative)":plan["quantity"],"Position value ₹":round(plan["position_value"],2),
                                     "Planned risk ₹":round(plan["planned_risk"],2),"ADX14":round(float(last.adx14),1),
-                                    "Volume ratio":round(float(last.volume_ratio),2) if pd.notna(last.volume_ratio) else None})
+                                    "Volume ratio":round(float(last.volume_ratio),2) if pd.notna(last.volume_ratio) else None,
+                                    "ROC63 %":round(float(last.roc63),2) if pd.notna(last.roc63) else None,
+                                    "52W high distance %":round(float(last.distance_from_52w_high_pct),2) if pd.notna(last.distance_from_52w_high_pct) else None})
                 except Exception:
                     pass
                 prog.progress((i+1)/len(syms))
