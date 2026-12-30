@@ -37,7 +37,7 @@ with st.sidebar:
     st.caption("Expected CSV column: Symbol")
     st.metric("Symbols loaded", len(st.session_state.universe))
 
-tabs = st.tabs(["Strategy overview", "Multi-strategy backtest", "Universe scanner", "Live trade journal", "Strategy definitions", "Stage 3: Risk & setups"])
+tabs = st.tabs(["Strategy overview", "Multi-strategy backtest", "Universe scanner", "Live trade journal", "Strategy definitions", "Stage 3: Risk & setups", "Position Size Calculator"])
 
 with tabs[0]:
     st.subheader("Independent strategy scorecard")
@@ -211,6 +211,44 @@ with tabs[4]:
     Daily-bar stop/target collisions assume stop-first execution. No look-ahead: prior completed day's signal enters at the next open.
     Yahoo Finance data is not an exchange-certified live feed. NIFTY 500 constituents must be refreshed and may be subject to provider restrictions.
     """)
+
+
+with tabs[6]:
+    st.subheader("Position Size Calculator")
+    st.caption("Calculate a long position size from your capital, risk limit, entry price and stop-loss. This is a planning tool; it does not place orders.")
+    c1, c2 = st.columns(2)
+    calc_capital = c1.number_input("Trading capital available (₹)", min_value=1.0, value=10000.0, step=1000.0, key="psc_capital")
+    calc_risk_pct = c2.number_input("Risk per trade (%)", min_value=0.1, max_value=10.0, value=1.0, step=0.1, key="psc_risk_pct")
+    c3, c4 = st.columns(2)
+    calc_entry = c3.number_input("Entry price per share (₹)", min_value=0.01, value=1000.0, step=1.0, key="psc_entry")
+    calc_stop = c4.number_input("Stop-loss price per share (₹)", min_value=0.0, value=950.0, step=1.0, key="psc_stop")
+    calc_budget = calc_capital * calc_risk_pct / 100.0
+    st.metric("Maximum risk budget", f"₹{calc_budget:,.2f}")
+    if calc_stop <= 0:
+        st.error("Enter a stop-loss price greater than ₹0.")
+    elif calc_stop >= calc_entry:
+        st.error("For this long-position calculator, stop-loss must be below the entry price.")
+    else:
+        calc_risk_per_share = calc_entry - calc_stop
+        calc_risk_qty = int(calc_budget // calc_risk_per_share)
+        calc_capital_qty = int(calc_capital // calc_entry)
+        calc_qty = max(0, min(calc_risk_qty, calc_capital_qty))
+        calc_value = calc_qty * calc_entry
+        calc_actual_risk = calc_qty * calc_risk_per_share
+        calc_remaining = calc_capital - calc_value
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Risk per share", f"₹{calc_risk_per_share:,.2f}")
+        m2.metric("Maximum shares", f"{calc_qty:,}")
+        m3.metric("Position value", f"₹{calc_value:,.2f}")
+        m4, m5, m6 = st.columns(3)
+        m4.metric("Actual planned risk", f"₹{calc_actual_risk:,.2f}")
+        m5.metric("Unused capital", f"₹{calc_remaining:,.2f}")
+        m6.metric("Risk budget remaining", f"₹{max(0.0, calc_budget-calc_actual_risk):,.2f}")
+        if calc_qty == 0:
+            st.warning("The risk budget or available capital is too small to buy even one share at these prices.")
+        elif calc_risk_qty > calc_capital_qty:
+            st.info("Quantity is capped by available capital; the position's planned risk is below your risk budget.")
+        st.caption("Quantity is rounded down to whole shares and capped by both the risk budget and available capital. Calculations exclude brokerage, taxes, slippage and price gaps.")
 
 
 with tabs[5]:
