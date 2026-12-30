@@ -284,6 +284,8 @@ with tabs[5]:
         lim_s3=st.slider("Maximum symbols to analyse",1,min(500,len(st.session_state.universe)),min(50,len(st.session_state.universe)),key="s3_limit")
         if st.button("Generate ranked daily setups",type="primary",key="s3_scan"):
             rows_s3=[]
+            benchmark_raw_s3=history("^CRSLDX","2y")
+            benchmark_ind_s3=add_indicators(benchmark_raw_s3) if not benchmark_raw_s3.empty and len(benchmark_raw_s3)>=220 else None
             prog=st.progress(0)
             syms=st.session_state.universe[:lim_s3]
             for i,sym in enumerate(syms):
@@ -291,15 +293,12 @@ with tabs[5]:
                     raw=history(ticker_for(sym,"NSE"),"2y")
                     if not raw.empty and len(raw)>=300:
                         ind=add_indicators(raw)
-                        if "Momentum Trading" in STRATEGIES:
-                            bench=history("^CRSLDX","2y")
-                            if not bench.empty and len(bench)>=220:
-                                bench_ind=add_indicators(bench)
-                                bc=bench_ind["close"].reindex(ind.index).ffill()
-                                ind["benchmark_roc63"]=bc.pct_change(63)*100
-                                bs50=bc.rolling(50).mean()
-                                bs200=bc.rolling(200).mean()
-                                ind["benchmark_uptrend"]=(bc>bs50)&(bs50>bs200)
+                        if benchmark_ind_s3 is not None:
+                            bc=benchmark_ind_s3["close"].reindex(ind.index).ffill()
+                            ind["benchmark_roc63"]=bc.pct_change(63)*100
+                            bs50=bc.rolling(50).mean()
+                            bs200=bc.rolling(200).mean()
+                            ind["benchmark_uptrend"]=(bc>bs50)&(bs50>bs200)
                         last=ind.iloc[-1]
                         matched=[name for name in STRATEGIES if bool(signals(ind,name).iloc[-1].entry_signal)]
                         if matched and pd.notna(last.atr14):
