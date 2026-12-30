@@ -66,3 +66,9 @@ The scanner currently fetches NSE tickers. BSE trade journaling and individual b
 
 ## Suggested next upgrade
 Implement a portfolio simulator with shared capital, max concurrent positions, sector exposure caps, benchmark-relative returns, walk-forward validation, and a proper cost model.
+
+## Position Size Calculator
+- Standalone tab with editable trading capital (default ₹10,000), risk per trade (default 1%), entry price and stop-loss price.
+- Calculates risk budget, risk per share, whole-share quantity, position value, actual planned risk and unused capital.
+- Quantity is capped by both the risk budget and available capital. For long positions, the stop-loss must be below entry.
+- Estimates exclude brokerage, taxes, slippage and overnight/intraday price gaps; actual execution risk may differ.
