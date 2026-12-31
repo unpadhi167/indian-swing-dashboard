@@ -128,13 +128,14 @@ with tabs[1]:
 
 with tabs[2]:
     st.subheader("NIFTY 500 technical scanner")
+    st.caption("Each strategy has a separate results table containing only the indicators and filters used by that strategy.")
     if not st.session_state.universe:
         st.info("Load the NIFTY 500 constituents from the sidebar or upload a CSV.")
     else:
         scan_strategies = st.multiselect("Find signals for", list(STRATEGIES), default=list(STRATEGIES), key="scan_strats")
         scan_limit = st.slider("Scan first N symbols (provider limits apply)", 1, min(500,len(st.session_state.universe)), min(25,len(st.session_state.universe)))
         if st.button("Scan universe"):
-            rows = []
+            rows_by_strategy = {name: [] for name in scan_strategies}
             benchmark_raw = history("^CRSLDX", "2y") if "Momentum Trading" in scan_strategies else None
             if "Momentum Trading" in scan_strategies and (benchmark_raw is None or benchmark_raw.empty or len(benchmark_raw) < 220):
                 st.error("NIFTY 500 benchmark data is unavailable; remove Momentum Trading or retry later.")
@@ -155,29 +156,93 @@ with tabs[2]:
                             ind["benchmark_uptrend"] = (bench_close > bench_sma50) & (bench_sma50 > bench_sma200)
                         for strat in scan_strategies:
                             sig = signals(ind, strat).iloc[-1]
-                            rows.append({"Symbol":sym,"Strategy":strat,"Close":round(float(sig.close),2),
-                                "EMA20":round(float(sig.ema20),2),"EMA50":round(float(sig.ema50),2),
-                                "RSI14":round(float(sig.rsi14),1),"ADX14":round(float(sig.adx14),1),
-                                "Volume ratio":round(float(sig.volume_ratio),2) if pd.notna(sig.volume_ratio) else None,
-                                "SMA50":round(float(sig.sma50),2) if pd.notna(sig.sma50) else None,
-                                "SMA150":round(float(sig.sma150),2) if pd.notna(sig.sma150) else None,
-                                "EMA220":round(float(sig.ema220),2) if pd.notna(sig.ema220) else None,
-                                "SMA20":round(float(sig.sma20),2) if pd.notna(sig.sma20) else None,
-                                "ROC63 %":round(float(sig.roc63),2) if pd.notna(sig.roc63) else None,
-                                "Distance from 52W high %":round(float(sig.distance_from_52w_high_pct),2) if pd.notna(sig.distance_from_52w_high_pct) else None,
-                                "52W low":round(float(sig.low_252d),2) if pd.notna(sig.low_252d) else None,
-                                "Prior 52W closing high":round(float(sig.prior_252d_close_high),2) if pd.notna(sig.prior_252d_close_high) else None,
-                                "EMA220 dip in 90d":bool(sig.dipped_below_ema220_90d),
-                                "Entry setup":bool(sig.entry_signal)})
+                            row = {
+                                "Symbol": sym,
+                                "Close ₹": round(float(sig.close), 2),
+                                "Entry setup": bool(sig.entry_signal),
+                            }
+                            if strat == "EMA Trend Following":
+                                row.update({
+                                    "EMA20 ₹": round(float(sig.ema20), 2),
+                                    "EMA50 ₹": round(float(sig.ema50), 2),
+                                    "RSI14": round(float(sig.rsi14), 1),
+                                    "ADX14": round(float(sig.adx14), 1),
+                                    "Volume ratio": round(float(sig.volume_ratio), 2) if pd.notna(sig.volume_ratio) else None,
+                                })
+                            elif strat == "RSI Momentum":
+                                row.update({
+                                    "EMA20 ₹": round(float(sig.ema20), 2),
+                                    "EMA50 ₹": round(float(sig.ema50), 2),
+                                    "RSI14": round(float(sig.rsi14), 1),
+                                    "ADX14": round(float(sig.adx14), 1),
+                                })
+                            elif strat == "ADX Trend Strength":
+                                row.update({
+                                    "EMA20 ₹": round(float(sig.ema20), 2),
+                                    "EMA50 ₹": round(float(sig.ema50), 2),
+                                    "ADX14": round(float(sig.adx14), 1),
+                                    "+DI": round(float(sig.plus_di), 1),
+                                    "-DI": round(float(sig.minus_di), 1),
+                                })
+                            elif strat == "Volume Breakout":
+                                row.update({
+                                    "Prior 20-day high ₹": round(float(sig.prior_20d_high), 2) if pd.notna(sig.prior_20d_high) else None,
+                                    "Volume ratio": round(float(sig.volume_ratio), 2) if pd.notna(sig.volume_ratio) else None,
+                                    "RSI14": round(float(sig.rsi14), 1),
+                                    "ADX14": round(float(sig.adx14), 1),
+                                })
+                            elif strat == "52-Week High Breakout after EMA Pullback":
+                                row.update({
+                                    "SMA50 ₹": round(float(sig.sma50), 2) if pd.notna(sig.sma50) else None,
+                                    "SMA150 ₹": round(float(sig.sma150), 2) if pd.notna(sig.sma150) else None,
+                                    "EMA220 ₹": round(float(sig.ema220), 2) if pd.notna(sig.ema220) else None,
+                                    "52-week low ₹": round(float(sig.low_252d), 2) if pd.notna(sig.low_252d) else None,
+                                    "Prior 52-week closing high ₹": round(float(sig.prior_252d_close_high), 2) if pd.notna(sig.prior_252d_close_high) else None,
+                                    "Dipped below EMA220 (90d)": bool(sig.dipped_below_ema220_90d),
+                                })
+                            elif strat == "Momentum Trading":
+                                row.update({
+                                    "SMA20 ₹": round(float(sig.sma20), 2) if pd.notna(sig.sma20) else None,
+                                    "SMA50 ₹": round(float(sig.sma50), 2) if pd.notna(sig.sma50) else None,
+                                    "EMA200 ₹": round(float(sig.ema200), 2) if pd.notna(sig.ema200) else None,
+                                    "RSI14": round(float(sig.rsi14), 1),
+                                    "Stock ROC63 %": round(float(sig.roc63), 2) if pd.notna(sig.roc63) else None,
+                                    "NIFTY 500 ROC63 %": round(float(sig.benchmark_roc63), 2) if pd.notna(sig.benchmark_roc63) else None,
+                                    "ADX14": round(float(sig.adx14), 1),
+                                    "+DI": round(float(sig.plus_di), 1),
+                                    "-DI": round(float(sig.minus_di), 1),
+                                    "Volume ratio": round(float(sig.volume_ratio), 2) if pd.notna(sig.volume_ratio) else None,
+                                    "Distance from 52-week high %": round(float(sig.distance_from_52w_high_pct), 2) if pd.notna(sig.distance_from_52w_high_pct) else None,
+                                    "NIFTY 500 uptrend": bool(sig.benchmark_uptrend) if pd.notna(sig.benchmark_uptrend) else False,
+                                })
+                            rows_by_strategy[strat].append(row)
                 except Exception:
                     pass
                 progress.progress((i+1)/scan_limit)
-            scan = pd.DataFrame(rows)
-            if not scan.empty:
-                st.dataframe(scan.sort_values(["Entry setup","Strategy"],ascending=[False,True]), use_container_width=True, hide_index=True)
-                st.download_button("Download scan CSV", scan.to_csv(index=False), "nifty500_scan.csv", "text/csv")
-            else:
-                st.warning("No scan results. Check data availability and symbol list.")
+
+            st.markdown("#### Strategy-specific scan results")
+            any_rows = False
+            for strat in scan_strategies:
+                strategy_scan = pd.DataFrame(rows_by_strategy[strat])
+                with st.expander(f"{strat} — {len(strategy_scan)} stocks scanned", expanded=True):
+                    if strategy_scan.empty:
+                        st.info("No results available for this strategy. Check symbol data availability.")
+                    else:
+                        any_rows = True
+                        strategy_scan = strategy_scan.sort_values("Entry setup", ascending=False)
+                        st.dataframe(strategy_scan, use_container_width=True, hide_index=True)
+                        safe_name = strat.lower().replace(" ", "_").replace("-", "").replace("/", "_")
+                        st.download_button(
+                            f"Download {strat} CSV",
+                            strategy_scan.to_csv(index=False),
+                            f"{safe_name}_scan.csv",
+                            "text/csv",
+                            key=f"download_scan_{safe_name}",
+                        )
+            if not scan_strategies:
+                st.info("Select at least one strategy to scan.")
+            elif not any_rows:
+                st.warning("No scan results were available. Check data availability and symbol list.")
 
 with tabs[3]:
     st.subheader("Live trade journal")
